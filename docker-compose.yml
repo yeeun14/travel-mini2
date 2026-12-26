@@ -1,0 +1,43 @@
+# travel-mini · [예제 108] 백엔드 + 화면 두 컨테이너를 한 번에 띄운다
+# 준비:  cp .env.example .env  →  .env 의 sXX · 81XX · 86XX 를 내 번호로 바꾼다 (Docker 배포 포트 = 테스트 포트 + 100)
+#        강사의 수업용 Ollama 컨테이너(sdt-ollama-class)와 네트워크(sdt-class-net)가 켜져 있어야 한다
+# 빌드:  이미지 이름이 예제 107 과 같다(travel-mini-backend:$USER) → 백엔드는 107 이미지를 그대로 쓰고, 화면만 처음 한 번 빌드
+#        Dockerfile · requirements.txt 를 고쳤을 때만 docker compose up -d --build
+# 실행:  docker compose up -d             확인: docker compose ps / docker compose logs -f backend     끝: docker compose down
+services:
+  backend:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    image: travel-mini-backend:${USER}                  # 예제 107 에서 만든 이미지와 같은 이름 → 다시 빌드하지 않음
+    container_name: travel-mini-backend-${USER}         # 컨테이너 이름에 내 아이디 → 16명이 겹치지 않는다
+    ports:
+      - "${BACKEND_PORT}:8000"                          # 호스트(H200) 포트 : 컨테이너 안 포트
+    environment:
+      - OLLAMA_URL=http://sdt-ollama-class:11434        # 수업용 Ollama 컨테이너 (같은 네트워크에서는 컨테이너 이름이 주소)
+      - DATA_DIR=/data
+    volumes:
+      - ./backend:/app                                  # 코드 동기화: 고치면 --reload 로 바로 반영 (다시 빌드하지 않음)
+    command: uvicorn main:api --host 0.0.0.0 --port 8000 --reload
+
+  frontend:
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
+    image: travel-mini-frontend:${USER}                 # 없으면 처음 한 번만 빌드
+    container_name: travel-mini-frontend-${USER}
+    ports:
+      - "${FRONTEND_PORT}:8501"
+    environment:
+      - BACKEND_URL=http://travel-mini-backend-${USER}:8000   # 내 백엔드 컨테이너 이름이 주소 (16명이 같은 네트워크라 서비스 이름 backend 는 겹침)
+    volumes:
+      - ./frontend:/app
+    depends_on:
+      - backend
+
+# 네트워크: 새로 만들지 않고 강사가 만든 sdt-class-net 에 두 컨테이너를 붙인다
+#   (H200 Docker 는 새 네트워크 주소가 모자라 network create 가 실패함: all predefined address pools have been fully subnetted)
+networks:
+  default:
+    name: sdt-class-net
+    external: true

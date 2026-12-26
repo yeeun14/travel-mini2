@@ -1,0 +1,87 @@
+# ※ 이 파일은 저장소의 .github/workflows/deploy.yml 위치에 둔다
+#    (PC 폴더:  .github\workflows\deploy.yml  ·  GitHub 웹:  Add file → Create new file → 이름 칸에 .github/workflows/deploy.yml)
+# travel-mini CI/CD : main 에 push 하면
+#   ① test   (CI) : GitHub 서버(ubuntu-latest)가 flake8 · pytest 로 코드를 검사한다 → 실패하면 여기서 멈춘다 (품질 관문)
+#   ② deploy (CD) : test 가 통과하면, 내 PC 의 Self-hosted Runner 가 ssh 로 H200 에 코드를 보내 docker compose 로 다시 올린다
+# 바탕: 1기 예제 4_CICD/ai-agent-deploy-project 의 .github/workflows/deploy.yml (8/27 실제 배포 테스트본)
+# deploy 는 저장소 변수 H200_DEPLOY 가 on 일 때만 돈다 (Settings → Secrets and variables → Actions → Variables)
+#   → Runner 를 설치하기 전에는 변수를 만들지 않는다: test 만 돌고 deploy 는 건너뛰어(skipped) 초록 체크로 끝난다
+name: travel-mini CI/CD
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:            # Actions 화면의 Run workflow 버튼으로도 실행
+
+permissions:
+  contents: read
+
+jobs:
+
+  # =====================================================
+  # CI · GitHub-hosted Runner 에서 코드 검사
+  # =====================================================
+  test:
+    runs-on: ubuntu-latest      # GitHub 가 빌려주는 리눅스 서버 (H200 아님)
+    steps:
+      - name: 코드 받기
+        uses: actions/checkout@v7
+
+      - name: 파이썬 3.11 준비
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+
+      - name: 검사 도구 설치
+        run: pip install flake8 pytest numpy
+
+      - name: 문법 · 스타일 검사 (flake8)
+        run: flake8 .
+
+      - name: 단위 테스트 (pytest)
+        run: pytest -q
+
+  # =====================================================
+  # CD · 내 PC 의 Self-hosted Runner 에서 H200 배포
+  # =====================================================
+  deploy:
+    needs: test                         # test 가 통과해야 실행된다
+    if: vars.H200_DEPLOY == 'on'        # Runner 를 설치한 뒤 저장소 변수 H200_DEPLOY=on 을 만든다
+    runs-on: [self-hosted, Windows, X64, h200-deploy]   # 내 PC Runner 를 등록할 때 붙인 라벨
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: powershell               # 내 PC(Windows) 의 PowerShell 로 명령을 실행한다
+    steps:
+      - name: H200 접속 확인
+        run: ssh -o BatchMode=yes -o ConnectTimeout=10 h200 "echo SSH_OK && whoami && hostname"
+
+      - name: 코드 받기
+        uses: actions/checkout@v7
+
+      - name: 압축하기 (.git 빼고)
+        run: tar -cvf deploy.tar --exclude=.git --exclude=deploy.tar .
+
+      - name: H200 으로 보내기
+        run: scp -o BatchMode=yes deploy.tar h200:~/deploy.tar
+
+      - name: 내 컨테이너 정리 · 압축 풀기 · .env 복사
+        run: >-
+          ssh -o BatchMode=yes h200
+          'docker rm -f travel-mini-backend-$USER travel-mini-frontend-$USER 2>/dev/null;
+          rm -rf ~/llm/deploy/travel-mini && mkdir -p ~/llm/deploy/travel-mini &&
+          tar -xf ~/deploy.tar -C ~/llm/deploy/travel-mini && rm ~/deploy.tar &&
+          cp ~/llm/.h200-deploy/.env ~/llm/deploy/travel-mini/.env'
+
+      - name: compose 로 다시 올리기
+        run: ssh -o BatchMode=yes h200 'cd ~/llm/deploy/travel-mini && docker compose up -d --build'
+
+      - name: 컨테이너 확인
+        run: ssh -o BatchMode=yes h200 'cd ~/llm/deploy/travel-mini && docker compose ps'
+
+      - name: 백엔드 /health 확인 (켜질 때 문서 임베딩으로 수십 초 걸림 → 5초마다 최대 30번)
+        run: >-
+          ssh -o BatchMode=yes h200
+          'cd ~/llm/deploy/travel-mini && set -a && . ./.env && set +a &&
+          for i in $(seq 1 30); do curl -sf localhost:$BACKEND_PORT/health && exit 0; sleep 5; done; exit 1'
