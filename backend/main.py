@@ -77,7 +77,7 @@ api = FastAPI(title="travel-mini API", description="Docker 실습용 가벼운 �
 @api.get("/health", summary="서버 상태 확인")
 def health():
     # ollama: 문서 준비가 끝났으면 ready, 아직 Ollama 에 연결되지 않았으면 not_connected
-    return {"status": "ok", "ollama": "ready" if store["chunks"] else "not_connected", "chunks": len(store["chunks"]),
+    return {"version": "1.2", "status": "ok", "ollama": "ready" if store["chunks"] else "not_connected", "chunks": len(store["chunks"]),
             "ollama_url": OLLAMA_URL, "host": os.environ.get("HOSTNAME", "")}
 
 
